@@ -160,6 +160,8 @@ a:hover { text-decoration-thickness: 2px; }
 .embed-frame-tall { min-height: 1000px; }
 @media (max-width: 760px) { .embed-frame { min-height: 560px; } .embed-frame-tall { min-height: 760px; } }
 .embed-fallback { font-size: 0.86rem; color: var(--text-muted); margin: 10px 0 0; }
+.section > .feature-list { padding-left: 1.2em; display: grid; gap: 6px; }
+.feature-list strong { color: var(--text); }
 
 /* ---------- Bento ---------- */
 .section { margin: 0 0 56px; }
