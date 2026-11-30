@@ -58,6 +58,12 @@
   // first, per the spec's "max duration auto-stop, e.g. 3s" suggestion.
   var MAX_DURATION_MS = 3000;
 
+  // With a pre-roll (opts.preRollMs), how long before frame time zero the
+  // MediaRecorder is started. A setTimeout can fire late; starting early
+  // means it never cuts into the bar, and the measured head start is
+  // reported by recordingOffsetMs().
+  var RECORDER_HEAD_START_MS = 100;
+
   var state = null; // set while a recording is in progress; null otherwise
 
   function nowMs() {
@@ -137,6 +143,18 @@
   // Normalized autocorrelation F0 estimate for one frame of time-domain
   // samples (Float32Array, values in [-1, 1]). Returns a frequency in Hz, or
   // null if the frame doesn't look voiced.
+  // RMS level of one frame, stored alongside hz in every trace entry.
+  // estimatePitch reports pitch on near-silence (random 70-400Hz values
+  // 25-58dB below a take's loudest frame, measured on real recordings --
+  // see ASR_JA_Vowel_Devoicing/doc/accent/2026-09-25-onchou-jsut-real-audio-eval-design.md),
+  // so mora-segment.js uses this to gate those frames out relative to the
+  // take's own peak before cutting mora slots.
+  function frameRms(samples) {
+    var s = 0;
+    for (var i = 0; i < samples.length; i++) s += samples[i] * samples[i];
+    return Math.sqrt(s / samples.length);
+  }
+
   function estimatePitch(samples, sampleRate) {
     var n = samples.length;
 
@@ -266,12 +284,12 @@
     var slot = state;
 
     // Both paths keep the browser's default processing (noise suppression,
-    // echo cancellation, gain control). Turning it off for the karaoke was
+    // echo cancellation, gain control). Turning it off for the pitch-accent mode was
     // tried: the live tracker liked it, but the same stream is what the
     // MediaRecorder sends to the coach, and without noise suppression the
     // quiet tail after the speech survived the server's -40 dB trim, made the
     // take look 1.3x longer than the reference, and got its alignment
-    // rejected. The karaoke handles onset glitches itself instead (see
+    // rejected. The pitch-accent mode handles onset glitches itself instead (see
     // OUTLIER_ST in js/karaoke.js).
     return root.navigator.mediaDevices.getUserMedia({ audio: true }).then(
       function (stream) {
@@ -304,6 +322,15 @@
           onAudio(blob && blob.size > 0 ? blob : null);
         }
 
+        // opts.preRollMs: the mic is open but nothing is kept for this long
+        // (the pitch-accent mode's count-in). Frames before it are dropped, frame time
+        // zero is its end, and elapsedMs() reads negative until then. The mic
+        // still opens up front: a fresh stream's first few hundred ms carry
+        // the device's start-up click and the gain control settling, which
+        // the tracker heard as voice and the pitch-accent mode took for an early start.
+        var preRollMs = (typeof opts.preRollMs === 'number' && opts.preRollMs > 0) ? opts.preRollMs : 0;
+        var recorderTimeoutId = null;
+
         var MediaRecorderCtor = mediaRecorderCtor();
         if (onAudio && MediaRecorderCtor) {
           try {
@@ -323,18 +350,43 @@
             // callback, or app.js would wait forever for playback that is
             // never coming.
             recorder.onerror = function () { deliverAudio(null); };
+            // With a pre-roll the recorder is started by startRecorderLater(),
+            // once frame time zero is known.
+            if (!preRollMs) {
+              recorder.start();
+              recorderStartedAt = nowMs();
+            }
+          } catch (e) {
+            recorder = null;
+          }
+        }
+
+        function startRecorderNow() {
+          recorderTimeoutId = null;
+          if (stopped || !recorder || recorder.state !== 'inactive') return;
+          try {
             recorder.start();
             recorderStartedAt = nowMs();
           } catch (e) {
             recorder = null;
+            deliverAudio(null);
           }
+        }
+
+        // Starts the recorder a little before frame time zero, so a late
+        // timer never cuts off the start of the bar. recordingOffsetMs()
+        // reports the measured head start, which is what the server needs.
+        function startRecorderLater() {
+          if (!preRollMs || !recorder) return;
+          var due = clockZeroAt + preRollMs - RECORDER_HEAD_START_MS - nowMs();
+          recorderTimeoutId = setTimeout(startRecorderNow, Math.max(0, due));
         }
         var startTime = nowMs();
         var intervalId = null;
         var stopTimeoutId = null;
         var stopped = false;
 
-        // Optional streaming path, used by the karaoke mode (see
+        // Optional streaming path, used by the pitch-accent mode (see
         // js/live-pitch.js). `opts.tracker(sampleRate)` returns an object
         // whose push(samples) yields {tMs, hz} frames; when one is given the
         // capture switches from polling the AnalyserNode to a sample tap, so
@@ -355,6 +407,10 @@
         var clockZeroAt = startTime;
 
         function emit(frame) {
+          if (preRollMs) {
+            if (frame.tMs < preRollMs) return;
+            frame = { tMs: frame.tMs - preRollMs, hz: frame.hz, rms: frame.rms };
+          }
           trace.push(frame);
           if (onFrame) {
             // A throwing caller must not kill the capture loop mid-take.
@@ -367,7 +423,7 @@
           analyser.getFloatTimeDomainData(timeDomainBuf);
           var hz = estimatePitch(timeDomainBuf, ctx.sampleRate);
           var tMs = nowMs() - startTime;
-          emit({ tMs: tMs, hz: hz });
+          emit({ tMs: tMs, hz: hz, rms: frameRms(timeDomainBuf) });
         }
 
         function startPolling() {
@@ -442,17 +498,19 @@
         }
 
         function elapsedMs() {
-          if (clock === 'audio') return Math.max(0, (ctx.currentTime - clockZeroCtx) * 1000);
-          return nowMs() - startTime;
+          if (clock === 'audio') return Math.max(0, (ctx.currentTime - clockZeroCtx) * 1000) - preRollMs;
+          return nowMs() - startTime - preRollMs;
         }
 
         // How much audio the MediaRecorder had already captured when frame
-        // time zero began. The karaoke tells the server where in the
+        // time zero began. The pitch-accent mode tells the server where in the
         // *recording* speech was cued, and the recording starts a little
-        // before the tap does (addModule is asynchronous).
+        // before frame time zero: before the tap without a pre-roll
+        // (addModule is asynchronous), RECORDER_HEAD_START_MS before the end
+        // of the pre-roll with one.
         function recordingOffsetMs() {
           if (recorderStartedAt === null) return 0;
-          return Math.max(0, clockZeroAt - recorderStartedAt);
+          return Math.max(0, clockZeroAt + preRollMs - recorderStartedAt);
         }
 
         if (!trackerFactory) startPolling();
@@ -487,6 +545,7 @@
           stopped = true;
           if (intervalId !== null) clearInterval(intervalId);
           if (stopTimeoutId !== null) clearTimeout(stopTimeoutId);
+          if (recorderTimeoutId !== null) clearTimeout(recorderTimeoutId);
           // Stop the recorder BEFORE the tracks it reads: killing the tracks
           // first can end the take without a final flush on some
           // implementations, losing the last chunk (or all of it, for a very
@@ -542,6 +601,9 @@
             elapsedMs: elapsedMs,
             recordingOffsetMs: recordingOffsetMs,
           };
+          // Frame time zero is fixed by now (the tap is live), so the
+          // recorder's start can be scheduled against it.
+          startRecorderLater();
           return true;
         }
 
@@ -587,7 +649,7 @@
 
   // Milliseconds since frame time zero of the live recording, on the same
   // clock its frames are stamped with; null when nothing is recording. Lets
-  // the karaoke drive its cursor from the audio clock instead of from a
+  // the pitch-accent mode drive its cursor from the audio clock instead of from a
   // second, drifting timer of its own.
   function elapsedMs() {
     return state && typeof state.elapsedMs === 'function' ? state.elapsedMs() : null;
@@ -631,6 +693,7 @@
     recordingOffsetMs: recordingOffsetMs,
     // Exposed for testing the pure estimator against synthetic signals.
     _estimatePitch: estimatePitch,
+    _frameRms: frameRms,
     _FRAME_SIZE: FRAME_SIZE,
     _HOP_MS: HOP_MS,
     _MAX_DURATION_MS: MAX_DURATION_MS,

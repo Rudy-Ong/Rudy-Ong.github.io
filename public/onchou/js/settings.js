@@ -19,6 +19,10 @@ var SettingsManager = (function () {
   // learner who never opens Settings keeps seeing every word length they
   // always have, rather than being silently restricted to 2-mora words by
   // an update.
+  // particleMode defaults to false: an additive practice mode (say the word
+  // + が instead of the bare word, so heiban/odaka become distinguishable
+  // and scoreable -- see the particle-mode design spec) hidden until a
+  // learner opts in, same precedent as showContour.
   // coachEnabled defaults to false: the coach sends the learner's recording
   // off the device to be analysed, and that should be an explicit choice
   // rather than something an update quietly turns on. The setting is only
@@ -27,13 +31,13 @@ var SettingsManager = (function () {
   // VOICEVOX Nemo lists; it is not a default worth attaching meaning to, and
   // matching it to the learner's own range is what actually matters (a large
   // pitch gap between learner and reference degrades the alignment).
-  // karaoke defaults to true, unlike coachEnabled: it changes how a take is
+  // karaoke (the pitch-accent mode) defaults to true, unlike coachEnabled: it changes how a take is
   // recorded, not where it goes, and it only ever takes effect once the
   // learner has already opted into the coach (it needs the reference's
   // timing). A learner who turned the coach on gets the guided mode without
   // hunting for a second switch, and can turn it off.
   // speechRate defaults to 1.0, VOICEVOX's natural tempo. It drives both
-  // the reference's speedScale and every karaoke tolerance (js/karaoke.js).
+  // the reference's speedScale and every pitch-accent tolerance (js/karaoke.js).
   var DEFAULTS = {
     autoPlayReference: false,
     showContour: false,
@@ -46,6 +50,7 @@ var SettingsManager = (function () {
     learnerGender: 'female',
     karaoke: true,
     speechRate: 1.0,
+    particleMode: false,
   };
 
   function load() {

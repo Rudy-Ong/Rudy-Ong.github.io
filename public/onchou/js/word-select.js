@@ -103,7 +103,7 @@
     return i;
   }
 
-  // pickWord(words, levelValue, rng) -> word | null
+  // pickWord(words, levelValue, rng, exclude, pattern) -> word | null
   //
   // Picks the PATTERN first and the word second -- that ordering is the
   // whole balancing mechanism, since it makes each available pattern
@@ -111,20 +111,73 @@
   // level leaves nothing to draw from (empty list, or every word filtered
   // out), mirroring what the plain random pick this replaced did for an
   // empty list.
-  function pickWord(words, levelValue, rng) {
+  //
+  // `exclude` (optional, compared by identity): a word to avoid picking
+  // again immediately, e.g. the word already on screen -- without this,
+  // the balancing above still lets the SAME word come up twice in a row
+  // whenever its pattern/level combination has few entries (an odaka
+  // level-2 pool can be a single word), which reads as the app being
+  // broken rather than as expected randomness. It's applied by filtering
+  // `exclude` out of every bucket before the two random draws, but only
+  // when that filtering leaves at least one word anywhere -- a pool that
+  // consists of nothing but `exclude` itself must still return it rather
+  // than fail the whole draw (that would turn "only one word available at
+  // this level" into a dead "no words available" state on every other
+  // call).
+  //
+  // `pattern` (optional) restricts the draw to one accent pattern -- the
+  // accent-type filter in the left panel. With it there is nothing to
+  // balance, so the word is drawn uniformly from that one bucket; null when
+  // the level leaves no word of that pattern. It is applied before
+  // `exclude`, so "only the excluded word is left" is judged within it.
+  function pickWord(words, levelValue, rng, exclude, pattern) {
     var random = rng || Math.random;
     var buckets = groupByPattern(words, maxMoraFor(levelValue));
-    var keys = PATTERN_ORDER.filter(function (pattern) { return buckets[pattern]; });
+
+    if (pattern) {
+      var only = {};
+      if (buckets[pattern]) only[pattern] = buckets[pattern];
+      buckets = only;
+    }
+
+    if (exclude) {
+      var withoutExclude = {};
+      var anyLeft = false;
+      Object.keys(buckets).forEach(function (p) {
+        var filtered = buckets[p].filter(function (w) { return w !== exclude; });
+        if (filtered.length) {
+          withoutExclude[p] = filtered;
+          anyLeft = true;
+        }
+      });
+      if (anyLeft) buckets = withoutExclude;
+    }
+
+    var keys = PATTERN_ORDER.filter(function (p) { return buckets[p]; });
     if (!keys.length) return null;
 
     var bucket = buckets[keys[randomIndex(keys.length, random)]];
     return bucket[randomIndex(bucket.length, random)];
   }
 
+  // filterWords(words, levelValue, pattern) -> [word, ...]
+  //
+  // Exactly the words pickWord would draw from with the same arguments, so
+  // the panels can show how many words each filter combination leaves.
+  function filterWords(words, levelValue, pattern) {
+    var buckets = groupByPattern(words, maxMoraFor(levelValue));
+    if (pattern) return buckets[pattern] ? buckets[pattern].slice() : [];
+    var out = [];
+    PATTERN_ORDER.forEach(function (p) { if (buckets[p]) out = out.concat(buckets[p]); });
+    return out;
+  }
+
   return {
     LEVELS: LEVELS,
+    PATTERN_ORDER: PATTERN_ORDER,
     classifyPattern: classifyPattern,
     groupByPattern: groupByPattern,
     pickWord: pickWord,
+    filterWords: filterWords,
   };
 });

@@ -35,7 +35,17 @@ python tools/publish-static.py ../Rudy-Ong.github.io/public/onchou
 Vite copies `public/` into the build unchanged.
 
 The natural model voices are VOICEVOX Nemo recordings. onchou's
-`tools/build-references.py` generates them once with the Nemo Docker engine.
+`tools/build-references.py` generates them once with the Nemo Docker engine
+(`voicevox/voicevox_nemo_engine`): an MP3 of each of the 1,924 sentences in
+one female and one male voice, plus the timing, devoicing and pitch plan of all
+nine voices. The same-gender pitch range comes from that pitch plan.
+
+Speech rate runs from 0.25× to 1.25×. On this site the browser time-stretches
+the 1.0× clip with `preservesPitch`. With onchou's coach server running
+locally, VOICEVOX renders each speed itself (`speedScale`) instead. The words
+can be filtered by accent type, and a take is recorded only inside the time bar
+plus 0.15 s on each side.
+
 Pitch tracking (aubio, GPL-3.0, with its licence texts shipped in
 `public/onchou/third-party/aubiojs/`) and scoring run on the visitor's
 device.

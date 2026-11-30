@@ -6,7 +6,7 @@
     <title>Rudy Ong — Japanese speech, vowel devoicing</title>
     <meta
       name="description"
-      content="Rudy Ong — Japanese speech processing. A live vowel-devoicing detector, a karaoke-style pitch-accent and devoicing trainer, and an interactive look at what devoicing does to articulation."
+      content="Rudy Ong — Japanese speech processing. A live vowel-devoicing detector, a pitch-accent and devoicing trainer with VOICEVOX Nemo model voices, and an interactive look at what devoicing does to articulation."
     />
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔊</text></svg>" />
@@ -15,7 +15,7 @@
     <meta property="og:title" content="Rudy Ong — Japanese speech, vowel devoicing" />
     <meta
       property="og:description"
-      content="A live Japanese vowel-devoicing detector, a karaoke-style pitch-accent trainer, and an interactive look at what devoicing does to articulation."
+      content="A live Japanese vowel-devoicing detector, a pitch-accent trainer with VOICEVOX Nemo model voices, and an interactive look at what devoicing does to articulation."
     />
     <meta property="og:url" content="https://rudy-ong.github.io/" />
     <meta name="twitter:card" content="summary_large_image" />
@@ -83,6 +83,27 @@
           against how every voice of your own voice type says it, not against one speaker. The
           drill on the right serves only words with a whispered vowel, by length.
         </p>
+        <ul class="lead feature-list">
+          <li>
+            <strong>Natural model voices.</strong> All 1,924 practice sentences were rendered once
+            with the VOICEVOX Nemo engine, in nine voices (six female, three male). One female and
+            one male voice are what you hear. The pitch range you are judged against comes from
+            every voice of your own type.
+          </li>
+          <li>
+            <strong>Slow it down.</strong> Speech rate runs from 0.25× to 1.25×. The pitch stays
+            put, and every timing tolerance stretches with the speed.
+          </li>
+          <li>
+            <strong>Choose what to drill.</strong> Filter words by accent type (heiban, atamadaka,
+            nakadaka, odaka) and combine that with the devoicing drill. The word's pitch graph
+            shows before you record.
+          </li>
+          <li>
+            <strong>Cleaner takes.</strong> Only the time bar is recorded, with a 0.15 s margin on
+            each side. The microphone's start-up click no longer counts as your first syllable.
+          </li>
+        </ul>
 
         <div class="embed-wrap">
           <p class="embed-loading" id="onchou-loading">Loading the trainer…</p>
@@ -100,7 +121,8 @@
         <p class="embed-fallback">
           Everything runs in your browser; your recording never leaves your device. Open it
           <a href="/onchou/">full screen</a>, or read the
-          <a href="https://github.com/bagustris/onchou">original project</a>. Model voices: VOICEVOX Nemo.
+          <a href="https://github.com/bagustris/onchou">original project</a>. Model voices:
+          <a href="https://voicevox.hiroshiba.jp/nemo/">VOICEVOX Nemo</a>.
         </p>
       </section>
 
