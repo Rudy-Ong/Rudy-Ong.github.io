@@ -117,6 +117,35 @@ function mountEmbed(frameId: string, loadingId: string): void {
   });
 }
 
+/**
+ * Size a same-origin frame to its content, so onchou's three columns (equal
+ * height inside the app) fill the frame with no blank band or inner scroll.
+ * The app's html/body have min-height: 100%, so the document height can never
+ * shrink below the frame; measure the bottom of its in-flow children instead.
+ */
+function fitFrame(frameId: string): void {
+  const frame = document.querySelector<HTMLIFrameElement>(`#${frameId}`);
+  if (!frame) return;
+  frame.addEventListener('load', () => {
+    const win = frame.contentWindow as (Window & typeof globalThis) | null;
+    const doc = frame.contentDocument;
+    if (!win || !doc?.body) return; // cross-origin or blocked: keep the CSS height
+    const fit = (): void => {
+      let bottom = 0;
+      for (const el of Array.from(doc.body.children)) {
+        const cs = win.getComputedStyle(el);
+        if (cs.display === 'none' || cs.position === 'fixed' || cs.position === 'absolute') continue;
+        bottom = Math.max(bottom, el.getBoundingClientRect().bottom + parseFloat(cs.marginBottom || '0'));
+      }
+      if (bottom > 0) frame.style.height = `${Math.ceil(bottom + win.scrollY)}px`;
+    };
+    frame.classList.add('is-fitted');
+    const ro = new win.ResizeObserver(fit);
+    Array.from(doc.body.children).forEach((el) => ro.observe(el));
+    fit();
+  });
+}
+
 function mountYear(): void {
   const el = document.querySelector('#year');
   if (el) el.textContent = String(new Date().getFullYear());
@@ -126,4 +155,5 @@ mountLab();
 mountReveals();
 mountEmbed('hf-embed', 'embed-loading');
 mountEmbed('onchou-embed', 'onchou-loading');
+fitFrame('onchou-embed');
 mountYear();
