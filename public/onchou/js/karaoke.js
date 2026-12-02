@@ -40,7 +40,7 @@
 
   // The speeds the settings panel offers. The server snaps any speed to a
   // 0.05 grid and accepts 0.25-2.0; these four are all on that grid.
-  var SPEEDS = [0.25, 0.5, 1.0, 1.25];
+  var SPEEDS = [0.5, 0.75, 1.0, 1.25];
 
   // Timing tolerance either side of the reference speech, at 1.0x: how early
   // or late a start may be before it is called early/late, and how far the
@@ -70,8 +70,22 @@
   // Same number as the server's MATCH_TOLERANCE_SEMITONES, so a hop that is
   // green here is a mora the server would also call matched.
   var PITCH_TOLERANCE_ST = 2.0;
+  // Direction rule, on top of the voices' span (stepRange). Where every
+  // voice moves the same way by at least DIRECTION_AGREE_ST, the learner's
+  // step must go that way by at least DIRECTION_MIN_ST, whatever the
+  // tolerance would allow. Without it, one soft voice (Nemo 10007 rises only
+  // 0.5 st into the た of いたみ) pulled the span's edge near zero, and the
+  // 2.0 st tolerance then let a completely flat reading pass every step of
+  // 51% of the female sentences (1% of the male). Measured leave-one-voice-
+  // out on the shipped pitch plans: flat now passes 3%, and correct plans
+  // flagged went from 3.7% to 10.6% (female) and 4.6% to 9.5% (male).
+  // Same numbers as the server's DIRECTION_*_SEMITONES.
+  var DIRECTION_AGREE_ST = 0.5;
+  var DIRECTION_MIN_ST = 0.3;
   // A count-in before the bar starts, because 0.5 s of lead-in is not enough
-  // time to look from the Record button to the first syllable.
+  // time to look from the Record button to the first syllable. It always
+  // runs at the 1.0x pace, whatever the speech rate: it only gives the
+  // learner time to get ready, and at 0.5x a speed-scaled count-in took 3 s.
   var COUNT_IN_BEATS = 3;
   var BASE_BEAT_S = 0.5;
   // Share of a mora's scored hops that must be green for its lyric to turn
@@ -81,6 +95,19 @@
   // Hops that only count once enough of them have been heard. Fewer than this
   // inside a mora means "not enough voice to judge", not a miss.
   var MIN_MORA_FRAMES = 3;
+  // A mora with fewer judged hops than that is UNJUDGED rather than wrong
+  // when the learner evidently spoke it: at least MIN_MORA_FRAMES of its hops
+  // (pitched or not) within VOICE_GATE_DB of the take's loudest voiced hop.
+  // The tracker drops glides, the second half of long vowels and ん below its
+  // confidence gate, and calling those morae wrong flagged 75% of correct male
+  // readings. A mora the take never reached is quiet there, so it stays a
+  // miss: "stopped after one syllable" must not read 100%. 20 dB, not
+  // js/mora-segment.js's 15: a creaky final mora is quieter than the rest of
+  // the word, and at 15 dB it stayed a miss on correct readings (correct
+  // flagged 21.6% vs 20.2% at 20 dB and 20.0% at 25 dB, women, 2,800 TTS
+  // takes). A room's noise floor sits well below 20 dB under speech. Frames
+  // without `db` (older callers) are never sounded, which keeps the old rule.
+  var VOICE_GATE_DB = 20;
   // Consecutive voiced hops that mark the start of speech. One stray voiced
   // hop in the count-in (a cough, a chair) must not read as starting early.
   var ONSET_RUN = 3;
@@ -110,7 +137,9 @@
 
   function toleranceFor(speed) { return BASE_TOLERANCE_S / speedOf(speed); }
   function slackFor(speed) { return BASE_SLACK_S / speedOf(speed); }
-  function countInFor(speed) { return (COUNT_IN_BEATS * BASE_BEAT_S) / speedOf(speed); }
+  // Takes the speed only to keep the call shape of the other *For helpers;
+  // the count-in does not scale with it (see COUNT_IN_BEATS).
+  function countInFor(speed) { return COUNT_IN_BEATS * BASE_BEAT_S; }
 
   function hzToSemitones(hz) {
     return 12 * Math.log2(hz / 100);
@@ -164,6 +193,26 @@
       for (var b = i - 1; b >= 0; b--) if (moras[b].rel != null) { m.outlineLevel = moras[b].rel; return; }
       for (var a = i + 1; a < moras.length; a++) if (moras[a].rel != null) { m.outlineLevel = moras[a].rel; return; }
       m.outlineLevel = 0;
+    });
+    // Where a mora with no pitch (devoiced, or っ) is judged for voice. A
+    // devoiced vowel is only 22-57 ms long in the references, shorter than
+    // the next mora's slack, so voice on it used to be judged as an early
+    // next mora and was never flagged. Now:
+    //   silentStart..end         its vowel. Silence here is the evidence it
+    //                            was whispered. Its consonant is voiceless
+    //                            for everyone, so it says nothing either way.
+    //   end..silentEnd           the first half of the next consonant, which
+    //                            is voiceless too (that is what devoices the
+    //                            vowel). A vowel said aloud runs on into it,
+    //                            so voice here counts against the mora, but
+    //                            silence is no evidence: everyone is silent.
+    // Voice anywhere in silentStart..silentEnd belongs to this mora, never to
+    // a neighbour's slack.
+    moras.forEach(function (m, i) {
+      if (m.rel != null) return;
+      var next = i + 1 < moras.length ? Math.max(m.end, moras[i + 1].voiceStart) : m.end;
+      m.silentStart = Math.min(m.voiceStart, m.end);
+      m.silentEnd = m.end + (next - m.end) / 2;
     });
     var span = moras[moras.length - 1].end;
     // Where voicing should stop: the end of the last mora that carries pitch.
@@ -257,6 +306,30 @@
     return [lo, hi];
   }
 
+  // How far the learner's `step` is from the voices' `span` ([lo, hi], from
+  // stepRange), signed: 0 inside the span, else the distance to the nearer
+  // edge. Where every voice agrees on the direction (DIRECTION_AGREE_ST), a
+  // step that does not go that way by DIRECTION_MIN_ST is a miss: it is
+  // placed just past the tolerance on the side it should have moved to, so
+  // the sign still says which way to go.
+  function stepDeviation(step, span) {
+    var miss = directionMiss(step, span);
+    if (miss !== null) return miss;
+    return step - Math.max(span[0], Math.min(span[1], step));
+  }
+
+  // The deviation of a step against the direction every voice agrees on,
+  // or null when the direction rule does not apply or is met.
+  function directionMiss(step, span) {
+    if (span[0] >= DIRECTION_AGREE_ST && step < DIRECTION_MIN_ST) {
+      return step - DIRECTION_MIN_ST - PITCH_TOLERANCE_ST;
+    }
+    if (span[1] <= -DIRECTION_AGREE_ST && step > -DIRECTION_MIN_ST) {
+      return step + DIRECTION_MIN_ST + PITCH_TOLERANCE_ST;
+    }
+    return null;
+  }
+
   // Gaussian smoothing of a take's voiced hops, in semitones. Unvoiced hops
   // stay unvoiced and voiced ones stay voiced; only the pitch of each voiced
   // hop is replaced by the weighted mean of its voiced neighbours, so a
@@ -284,7 +357,7 @@
         weight += w;
       }
       var st = sum / weight;
-      out[voiced[k].i] = { tMs: frames[voiced[k].i].tMs, hz: 100 * Math.pow(2, st / 12) };
+      out[voiced[k].i] = { tMs: frames[voiced[k].i].tMs, hz: 100 * Math.pow(2, st / 12), db: frames[voiced[k].i].db };
     }
     return out;
   }
@@ -318,6 +391,31 @@
       if (t >= m.start - slack && t < m.end + slack) out.push(m);
     }
     return out;
+  }
+
+  // The scored mora with no pitch whose silent window holds t, or null.
+  function silentAt(timeline, t) {
+    for (var i = 0; i < timeline.moras.length; i++) {
+      var m = timeline.moras[i];
+      if (m.rel != null || !m.scored) continue;
+      if (t >= m.silentStart && t < m.silentEnd) return m;
+    }
+    return null;
+  }
+
+  // Whether the reference has voice at t (reference time). With
+  // voicedFirst, the devoiced morae before the first pitched one are taken
+  // as said aloud, as a learner who voices the し of しけん says them.
+  function voicedInReference(timeline, t, voicedFirst) {
+    var beforePitch = true;
+    for (var i = 0; i < timeline.moras.length; i++) {
+      var m = timeline.moras[i];
+      if (m.rel != null) beforePitch = false;
+      if (t < m.voiceStart || t >= m.end) continue;
+      if (m.rel != null) return true;
+      return voicedFirst && beforePitch && m.scored;
+    }
+    return false;
   }
 
   // Undo octave errors, the classic failure of every YIN-family tracker on a
@@ -382,7 +480,13 @@
     // hits/misses: judged hops on a mora with pitch. quiet/loud: unvoiced and
     // voiced hops on a scored mora with none (devoiced, or the silence of っ),
     // which is right when it is kept quiet.
-    var perMora = timeline.moras.map(function () { return { hits: 0, misses: 0, quiet: 0, loud: 0 }; });
+    // seen: every hop inside a silent mora's window, voiced or not, to tell
+    // a mora the take reached from one it never got to.
+    // unpitched: the level (dB) of each hop inside a pitched mora that the
+    // tracker gave no pitch, to tell "spoken but not pitched" from "not reached".
+    var perMora = timeline.moras.map(function () { return { hits: 0, misses: 0, quiet: 0, loud: 0, seen: 0, unpitched: [] }; });
+    // The loudest voiced hop so far, in dB: the reference for VOICE_GATE_DB.
+    var maxDb = null;
     // Voiced semitone values heard inside each mora's own window.
     var heard = timeline.moras.map(function () { return []; });
     var voicedRun = 0;
@@ -416,8 +520,11 @@
         var span = stepRange(timeline, anchor.index, m.index);
         if (span) {
           // Inside the span the voices produce is no error; outside it, the
-          // distance to the nearer edge.
+          // distance to the nearer edge -- and a step against the direction
+          // every voice agrees on is wrong (stepDeviation).
           var step = st - anchor.level;
+          var against = directionMiss(foldOctave(step), span);
+          if (against !== null) return against;
           return foldOctave(step - Math.max(span[0], Math.min(span[1], step)));
         }
         return foldOctave(st - (anchor.level + (m.rel - anchor.rel)));
@@ -433,11 +540,33 @@
     // Where in the reference the learner's onset should be aligned to.
     // Normally the first voiced sound (timeline.voiceStart). When the word
     // opens with a devoiced mora, a learner who says it aloud starts on it
-    // instead, so the onset goes to whichever of the two it is nearer.
-    function expectedOnset(start) {
+    // (timeline.voicedDevoicedStart) instead. The two are only 63-94 ms
+    // apart in the references, so picking whichever is nearer the onset
+    // flipped on ordinary timing error. A voiced し started 50 ms late was
+    // slid onto け, so every mora was judged against the next one's bar and
+    // し itself was never judged. Instead, both alignments are tried on the
+    // take's voicing (`source`, raw frames), and the one whose voiced and
+    // silent stretches fit the reference's better wins. A voiced し leaves a
+    // gap at け's k, where a whispered one has voice. Nearest onset breaks a
+    // tie, e.g. while too little of the take has been heard.
+    function expectedOnset(start, source) {
       var alt = timeline.voicedDevoicedStart;
       if (alt == null || start === null) return timeline.voiceStart;
-      return Math.abs(start - alt) < Math.abs(start - timeline.voiceStart) ? alt : timeline.voiceStart;
+      var nearest = Math.abs(start - alt) < Math.abs(start - timeline.voiceStart) ? alt : timeline.voiceStart;
+      var frames = source || inputs;
+      // The same raw stretch for both: from the onset, as long as the
+      // longer of the two readings.
+      var length = timeline.voicedEnd - alt;
+      var cost = { alt: 0, main: 0 };
+      frames.forEach(function (f) {
+        var rawT = f.tMs / 1000 - timeline.leadIn;
+        if (rawT < start || rawT >= start + length) return;
+        var voiced = f.hz > 0;
+        if (voiced !== voicedInReference(timeline, rawT - clampTol(start - alt), true)) cost.alt += 1;
+        if (voiced !== voicedInReference(timeline, rawT - clampTol(start - timeline.voiceStart), false)) cost.main += 1;
+      });
+      if (cost.alt === cost.main) return nearest;
+      return cost.alt < cost.main ? alt : timeline.voiceStart;
     }
 
     function toReference(rawT) {
@@ -456,8 +585,14 @@
         voicedRun = 0;
         if (rawT >= timeline.barStart && rawT <= timeline.barEnd) {
           judged.t = toReference(rawT);
-          var silentIn = moraAt(timeline, judged.t);
-          if (silentIn && silentIn.scored && silentIn.rel == null) perMora[silentIn.index].quiet += 1;
+          var silentIn = silentAt(timeline, judged.t);
+          if (silentIn) {
+            perMora[silentIn.index].seen += 1;
+            if (judged.t < silentIn.end) perMora[silentIn.index].quiet += 1;
+          } else if (typeof frame.db === 'number' && isFinite(frame.db)) {
+            var spoken = moraAt(timeline, judged.t);
+            if (spoken && spoken.rel != null && spoken.scored) perMora[spoken.index].unpitched.push(frame.db);
+          }
         }
         frames.push(judged);
         return judged;
@@ -465,6 +600,7 @@
 
       var st = hzToSemitones(frame.hz);
       judged.st = st;
+      if (typeof frame.db === 'number' && isFinite(frame.db) && (maxDb === null || frame.db > maxDb)) maxDb = frame.db;
 
       voicedRun += 1;
       if (onset === null && voicedRun >= ONSET_RUN) {
@@ -484,6 +620,22 @@
       judged.t = t;
 
       var exact = moraAt(timeline, t);
+      var silent = silentAt(timeline, t);
+      if (silent) {
+        // Voice on a word mora that should carry none -- a devoiced vowel
+        // said aloud, or sound through the silence of っ. That is the
+        // error, so it is drawn red on the mora's dashed outline rather
+        // than left as an invisible gap, and never handed to a neighbour's
+        // slack. Its height is the outline's: the point is that there was
+        // voice at all, not what pitch it had.
+        judged.status = 'voiced';
+        judged.mapped = silent.outlineLevel;
+        judged.moraIndex = silent.index;
+        perMora[silent.index].loud += 1;
+        perMora[silent.index].seen += 1;
+        frames.push(judged);
+        return judged;
+      }
       var candidates = candidatesAt(timeline, t);
       if (!candidates.length) {
         if (exact && !exact.scored && exact.rel != null) {
@@ -492,14 +644,12 @@
           judged.status = 'context';
           judged.mapped = exact.rel + deviation(st, exact, exact.index);
         } else if (exact && exact.scored && exact.rel == null) {
-          // Voice on a word mora that should carry none -- a devoiced vowel
-          // said aloud, or sound through the silence of っ. That is the
-          // error, so it is drawn red on the mora's dashed outline rather
-          // than left as an invisible gap. Its height is the outline's: the
-          // point is that there was voice at all, not what pitch it had.
+          // Voice in the consonant of a mora with no pitch, before its
+          // silent window: drawn and counted the same way.
           judged.status = 'voiced';
           judged.mapped = exact.outlineLevel;
           perMora[exact.index].loud += 1;
+          perMora[exact.index].seen += 1;
         } else {
           judged.status = 'idle';
         }
@@ -556,13 +706,21 @@
       if (mora.rel == null) {
         // Devoiced, or っ: right when kept quiet, wrong when voiced, and a
         // miss when never reached -- it is still one of the word's morae.
+        if (counts.seen < MIN_MORA_FRAMES) return 'miss';
         var heardHops = counts.quiet + counts.loud;
-        if (heardHops < MIN_MORA_FRAMES) return 'miss';
-        return counts.loud / heardHops >= 0.5 ? 'miss' : 'hit';
+        return heardHops && counts.loud / heardHops >= 0.5 ? 'miss' : 'hit';
       }
       var total = counts.hits + counts.misses;
-      if (total < MIN_MORA_FRAMES) return 'miss';
+      if (total < MIN_MORA_FRAMES) return spokenUnpitched(counts, total) ? 'unclear' : 'miss';
       return counts.hits / total >= MORA_HIT_RATIO ? 'hit' : 'miss';
+    }
+
+    // Too few judged hops, but the learner evidently said this mora: enough
+    // of its hops are within VOICE_GATE_DB of the take's loudest voiced hop.
+    function spokenUnpitched(counts, judged) {
+      if (maxDb === null) return false;
+      var loud = counts.unpitched.filter(function (db) { return db >= maxDb - VOICE_GATE_DB; }).length;
+      return judged + loud >= MIN_MORA_FRAMES;
     }
 
     // Same classification order as the server's pitch-accent timing check, on the
@@ -592,9 +750,9 @@
     // reference's. Falls back to a start-only shift when the two spans are
     // too different to be the same sentence at a different pace (a take
     // stopped after one syllable must not be stretched over the whole bar).
-    function finalMap(start, end, stretch) {
+    function finalMap(start, end, stretch, source) {
       if (start === null) return null;
-      var target = expectedOnset(start);
+      var target = expectedOnset(start, source);
       if (!stretch) {
         var only = clampTol(start - target);
         return function (rawT) { return rawT - only; };
@@ -629,7 +787,7 @@
       if (mid === null) return inputs;
       return smoothFrames(inputs.map(function (f) {
         if (!(f.hz > 0) || Math.abs(hzToSemitones(f.hz) - mid) <= OUTLIER_ST) return f;
-        return { tMs: f.tMs, hz: null };
+        return { tMs: f.tMs, hz: null, db: f.db };
       }));
     }
 
@@ -651,7 +809,7 @@
         var probe = createScorer(timeline, { map: function (t) { return t; } });
         cleaned.forEach(function (frame) { probe.push(frame); });
         var bounds = probe.bounds();
-        var map = finalMap(bounds.onset, bounds.lastVoiced, stretch);
+        var map = finalMap(bounds.onset, bounds.lastVoiced, stretch, cleaned);
         if (map) {
           var pass = createScorer(timeline, { map: map });
           cleaned.forEach(function (frame) { pass.push(frame); });
@@ -689,7 +847,10 @@
       // 100%. Devoiced morae have no pitch to judge and are left out.
       // Every scored mora is hit or miss, so this is always the word's mora
       // count: 2 of 3 right reads 2/3, never 2/2.
-      var judgedMoras = moras.filter(function (m) { return m.counted; });
+      // An unjudged ('unclear') mora is left out of the count entirely: it is
+      // neither right nor wrong, and is reported separately.
+      var judgedMoras = moras.filter(function (m) { return m.counted && m.status !== 'unclear'; });
+      var unclearMoras = moras.filter(function (m) { return m.counted && m.status === 'unclear'; }).length;
       var moraHits = judgedMoras.filter(function (m) { return m.status === 'hit'; }).length;
       // The mora after the word: judged, not counted. Reported separately so
       // a wrong drop after the word is still said, without changing 3/3.
@@ -710,6 +871,7 @@
         misses: misses,
         moraHits: moraHits,
         moraTotal: judgedMoras.length,
+        unclearMoras: unclearMoras,
         afterWord: after ? { kana: after.kana, status: after.status } : null,
         moras: moras,
         onsetS: onset === null ? null : round3(onset),
@@ -755,10 +917,16 @@
     cut_off: { ja: '最後まで入りませんでした', en: 'ran past the end of the bar' },
   };
 
-  function summaryText(summary) {
-    if (!summary) return '';
+  // summaryParts(summary) -> { ja, en } | null. The two languages are kept
+  // apart so the view can lay them out as separate boxes: the Japanese, then
+  // the English on its own smaller line (style.css). summaryText joins them.
+  function summaryParts(summary) {
+    if (!summary) return null;
     if (summary.score === null) {
-      return '声が検出できませんでした / no voice detected inside the bar';
+      if (summary.unclearMoras) {
+        return { ja: '音の高さを判定できませんでした', en: 'the pitch could not be judged -- try again a little louder' };
+      }
+      return { ja: '声が検出できませんでした', en: 'no voice detected inside the bar' };
     }
     var timing = TIMING_TEXT[summary.timing] || TIMING_TEXT.none;
     var moras = summary.moraTotal
@@ -770,8 +938,21 @@
       ? { ja: ' ・ 「' + summary.afterWord.kana + '」の高さが違います',
           en: '; the pitch on ' + summary.afterWord.kana + ' after the word is off' }
       : { ja: '', en: '' };
-    return '音程 ' + summary.score + '%' + moras.ja + after.ja + ' ・ ' + timing.ja
-      + ' / pitch ' + summary.score + '% on target' + moras.en + after.en + ', ' + timing.en;
+    // Morae the learner spoke but the tracker could not pitch (see
+    // VOICE_GATE_DB): out of the count, and said so.
+    var unclear = summary.unclearMoras
+      ? { ja: ' ・ ' + summary.unclearMoras + '拍は判定できず',
+          en: '; ' + summary.unclearMoras + (summary.unclearMoras === 1 ? ' mora' : ' morae') + ' not judged' }
+      : { ja: '', en: '' };
+    return {
+      ja: '音程 ' + summary.score + '%' + moras.ja + after.ja + unclear.ja + ' ・ ' + timing.ja,
+      en: 'pitch ' + summary.score + '% on target' + moras.en + after.en + unclear.en + ', ' + timing.en,
+    };
+  }
+
+  function summaryText(summary) {
+    var parts = summaryParts(summary);
+    return parts ? parts.ja + ' / ' + parts.en : '';
   }
 
   // 'good' only when no judged syllable missed: colouring a missed accent
@@ -1002,6 +1183,7 @@
           var status = live[i] && live[i].status;
           el.classList.toggle('hit', status === 'hit' || status === 'given');
           el.classList.toggle('miss', status === 'miss');
+          el.classList.toggle('unclear', status === 'unclear');
           el.classList.add('past');
         }
       });
@@ -1026,7 +1208,20 @@
       countIn(0);
       update(timeline.barEnd + 1, frames, summary && summary.moras);
       result.hidden = false;
-      result.textContent = summaryText(summary);
+      result.textContent = '';
+      var parts = summaryParts(summary);
+      if (parts) {
+        var ja = document.createElement('span');
+        ja.className = 'kr-ja';
+        ja.lang = 'ja';
+        ja.textContent = parts.ja;
+        var en = document.createElement('span');
+        en.className = 'kr-en';
+        en.lang = 'en';
+        en.textContent = parts.en;
+        result.appendChild(ja);
+        result.appendChild(en);
+      }
       var g = grade(summary);
       result.className = 'karaoke-result' + (g ? ' ' + g : '');
     }
@@ -1067,8 +1262,12 @@
     hzToSemitones: hzToSemitones,
     buildTimeline: buildTimeline,
     createScorer: createScorer,
+    summaryParts: summaryParts,
     summaryText: summaryText,
     stepRange: stepRange,
+    stepDeviation: stepDeviation,
+    DIRECTION_AGREE_ST: DIRECTION_AGREE_ST,
+    DIRECTION_MIN_ST: DIRECTION_MIN_ST,
     smoothFrames: smoothFrames,
     SMOOTH_SIGMA_S: SMOOTH_SIGMA_S,
     grade: grade,

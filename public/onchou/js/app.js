@@ -37,7 +37,6 @@
     settingsOverlay: document.getElementById('settings-overlay'),
     settingsPanel: document.getElementById('settings-panel'),
     settingAutoPlay: document.getElementById('setting-auto-play'),
-    settingShowContour: document.getElementById('setting-show-contour'),
     settingParticleMode: document.getElementById('setting-particle-mode'),
     coachRow: document.getElementById('coach-row'),
     coachSentenceHint: document.getElementById('coach-sentence-hint'),
@@ -49,22 +48,18 @@
     uploadName: document.getElementById('upload-name'),
     settingCoachRow: document.getElementById('setting-coach-row'),
     settingCoach: document.getElementById('setting-coach'),
-    settingVoiceRow: document.getElementById('setting-voice-row'),
-    settingVoice: document.getElementById('setting-voice'),
     settingKaraokeRow: document.getElementById('setting-karaoke-row'),
     settingKaraoke: document.getElementById('setting-karaoke'),
     settingRateRow: document.getElementById('setting-rate-row'),
     settingRate: document.getElementById('setting-rate'),
     karaokePanel: document.getElementById('karaoke-panel'),
-    settingLevelButtons: Array.prototype.slice.call(
-      document.querySelectorAll('#setting-level .segmented-btn')
-    ),
     installButton: document.getElementById('btn-install'),
     installHint: document.getElementById('settings-install-hint'),
     sidePanel: document.getElementById('side-panel'),
     quickVoiceButtons: document.querySelectorAll('#side-panel [data-quick]'),
-    devoicingButtons: document.querySelectorAll('#side-panel [data-focus]'),
-    devoicingStatus: document.getElementById('devoicing-status'),
+    devoicingToggle: document.getElementById('devoicing-toggle'),
+    moraButtons: document.querySelectorAll('#side-panel [data-mora]'),
+    practiceStatus: document.getElementById('practice-status'),
     accentPanel: document.getElementById('accent-panel'),
     accentButtons: document.querySelectorAll('#accent-panel [data-accent]'),
     filterStatus: document.getElementById('filter-status'),
@@ -77,12 +72,12 @@
 
   var words = [];
   var currentWord = null;
-  // Snapshotted from SettingsManager.get('particleMode') in renderWord(), not
-  // re-read live elsewhere -- so the "＋ が" suffix shown on the card and
-  // what handleTrace() actually scores can never disagree for a single word
-  // on screen, even if the learner toggles the setting mid-card. Same
-  // "settings changes apply from the next word" convention `level` and
-  // `autoPlayReference` already follow.
+  // 助詞つき練習 (the `particleMode` setting, switched in the left panel):
+  // say the word with what follows it -- the carrier frame 〜です / 〜こと in
+  // pitch-accent mode, が in the browser-voice mode -- instead of the bare
+  // word, which is the default. Snapshotted in renderWord() and re-snapshotted
+  // only by the switch itself, which re-renders the card and drops any take
+  // on it, so the prompt, reference and scoring always agree for one take.
   var particleModeForWord = false;
   var isRecording = false;
   // recordingActive covers the FULL span from clicking Record until
@@ -143,12 +138,13 @@
   // references (tools/build-references.py) are on this host, so the natural
   // voice, the pitch-accent mode and the same-gender range work with no server.
   var staticRefsReady = false;
-  // The devoicing shortcut in force ('2', '3', '4', '5+'), or null. Kept for
-  // the session only: it is a practice drill, not a preference.
-  var devoicingFocus = null;
+  // The devoicing switch: only words with a devoiced mora. Kept for the
+  // session only: it is a practice drill, not a preference. The word length
+  // (練習拍数) beside it is a stored setting, `moraCount`.
+  var devoicingOn = false;
   // The accent-type filter in force ('heiban', 'atamadaka', 'nakadaka',
-  // 'odaka'), or null for any. Session-only, like devoicingFocus, and
-  // combined with it: the word drawn satisfies both.
+  // 'odaka'), or null for any. Session-only, like devoicingOn, and
+  // combined with it and the word length: the word drawn satisfies all.
   var accentFocus = null;
 
   var ACCENT_NAMES = {
@@ -163,50 +159,65 @@
   var attemptAudio = null;
   var comparing = false;
 
-  // Selection is delegated to js/word-select.js: the learner's chosen level
-  // caps word length, and the pick is balanced across whichever accent
-  // patterns that level makes available (heiban otherwise dominates the
-  // pool -- see that module's header and the learning-progression design
-  // spec). `currentWord` is passed as `exclude` so "Next word" can't hand
-  // back the word already on screen -- a real possibility whenever the
-  // chosen pool for a pattern is small (a single-word odaka bucket at level
-  // "2", or a narrow accent x devoicing filter, would otherwise repeat on
-  // every other draw).
+  // Selection is delegated to js/word-select.js, which balances the pick
+  // across whichever accent patterns the pool holds (heiban otherwise
+  // dominates -- see that module's header and the learning-progression
+  // design spec). `currentWord` is passed as `exclude` so "Next word" can't
+  // hand back the word already on screen when a pool is small.
   //
-  // The two side filters combine: the devoicing drill (right) picks the
-  // pool and overrides the level, since it already chooses a length; the
-  // accent type (left) then narrows that pool to one pattern. A combination
-  // that leaves nothing cannot be chosen (its button is disabled), but if it
-  // happens anyway the accent filter is dropped first, then the drill.
-  function filterPool(focus) {
-    return focus ? devoicingPool(focus) : words;
+  // The pool is filtered here, by the right panel: the devoicing switch and
+  // the word length (練習拍数: exactly 2, 3, 4, 5+ morae, or all), then the
+  // accent type on the left narrows it to one pattern. The length buckets are
+  // exact, not WordSelect's cumulative levels, so WordSelect always gets
+  // 'all'. A combination that leaves nothing cannot be chosen (its button is
+  // disabled), but if it happens anyway the accent filter is dropped first,
+  // then the devoicing switch, then the length.
+  var MORA_BUCKETS = ['2', '3', '4', '5+', 'all'];
+
+  function moraSetting() {
+    var value = SettingsManager.get('moraCount');
+    return MORA_BUCKETS.indexOf(value) !== -1 ? value : 'all';
   }
 
-  function filterLevel(focus) {
-    return focus ? 'all' : SettingsManager.get('level');
+  function devoicingAvailable() {
+    return devoicingOn && staticRefsReady;
   }
 
-  function poolSize(focus, accent) {
-    return WordSelect.filterWords(filterPool(focus), filterLevel(focus), accent).length;
+  function filterPool(devoicing, bucket) {
+    return words.filter(function (w) {
+      if (devoicing && !(staticRefsReady && StaticRefs.hasDevoicing(w))) return false;
+      return bucket === 'all' || moraBucket(w) === bucket;
+    });
+  }
+
+  function poolSize(devoicing, bucket, accent) {
+    return WordSelect.filterWords(filterPool(devoicing, bucket), 'all', accent).length;
   }
 
   function pickNextWord() {
-    var pick = WordSelect.pickWord(filterPool(devoicingFocus), filterLevel(devoicingFocus), Math.random, currentWord, accentFocus);
-    if (pick) return pick;
-    if (devoicingFocus) {
-      pick = WordSelect.pickWord(devoicingPool(devoicingFocus), 'all', Math.random, currentWord);
+    var dev = devoicingAvailable();
+    var bucket = moraSetting();
+    var tries = [
+      [dev, bucket, accentFocus],
+      [dev, bucket, null],
+      [false, bucket, accentFocus],
+      [false, bucket, null],
+      [false, 'all', null],
+    ];
+    for (var k = 0; k < tries.length; k++) {
+      var t = tries[k];
+      var pick = WordSelect.pickWord(filterPool(t[0], t[1]), 'all', Math.random, currentWord, t[2]);
       if (pick) return pick;
     }
-    return WordSelect.pickWord(words, SettingsManager.get('level'), Math.random, currentWord, accentFocus)
-      || WordSelect.pickWord(words, SettingsManager.get('level'), Math.random, currentWord);
+    return null;
   }
 
-  // The learner's own voice type, which decides which reference voices the
-  // pitch range is built from, and the voice they hear. Independent: a man
-  // may practise against a female model and is still judged against how men
-  // say the word.
+  // Which reference voices the pitch range is built from (six female or
+  // three male) and the voice the learner hears. There is one choice in the
+  // side panel, お手本の声: the range follows the voice heard, so picking
+  // the male model also judges against the male voices.
   function learnerGender() {
-    return SettingsManager.get('learnerGender') === 'male' ? 'male' : 'female';
+    return voiceGender();
   }
 
   function voiceGender() {
@@ -221,12 +232,27 @@
   }
 
   // The learner practises the whole carrier sentence (さくらです), against a
-  // VOICEVOX reference, rather than the bare word.
+  // VOICEVOX reference, rather than the bare word: in pitch-accent mode with
+  // 助詞つき練習 on, and always with the coach, whose server aligns the take
+  // against the sentence.
   function sentenceMode() {
+    return (staticRefsActive() && particleModeForWord) || coachActive();
+  }
+
+  // The reference is a VOICEVOX clip (pre-generated or from the coach), not
+  // the browser voice -- whether it is heard whole or cut to the word.
+  function clipReference() {
     return staticRefsActive() || coachActive();
   }
 
-  // Particle mode (word + が) applies only to the bare-word path. In
+  // Pitch-accent mode on the bare word (助詞つき練習 off): the sentence
+  // reference cut where the word ends -- StaticRefs.wordOnly for the
+  // timeline, playStaticReference stopping the clip there.
+  function wordOnlyRefs() {
+    return staticRefsActive() && !sentenceMode();
+  }
+
+  // Particle mode (word + が) applies only to the browser-voice path. In
   // sentence mode the learner already says the carrier sentence, whose
   // mora after the word does the same job (it separates heiban from odaka),
   // so adding が would ask for something the reference never says.
@@ -237,13 +263,6 @@
   function moraBucket(word) {
     var n = moraCountFor(word);
     return n >= 5 ? '5+' : String(n);
-  }
-
-  function devoicingPool(bucket) {
-    if (!staticRefsReady) return [];
-    return words.filter(function (w) {
-      return StaticRefs.hasDevoicing(w) && moraBucket(w) === bucket;
-    });
   }
 
   function moraCountFor(word) {
@@ -370,12 +389,12 @@
       renderWord(word);
       return;
     }
-    // No word survived the level filter. Can't happen with the shipped
-    // data/words.json (the narrowest level, "2", still has 291 words), but
+    // No word survived the filters. Can't happen with the shipped
+    // data/words.json (pickNextWord falls back to every word), but
     // silently doing nothing on a "Next word" tap would be a dead-end with
     // no explanation if that ever changed -- say so instead.
     els.detectMessage.hidden = false;
-    els.detectMessage.textContent = 'No words available at this practice level -- widen it in Settings.';
+    els.detectMessage.textContent = 'No words available for this choice -- widen 練習拍数 / word length.';
   }
 
   // ---- Reference audio ("▶ Play") ----
@@ -410,7 +429,7 @@
     // natural voice and, unlike a browser voice, it is guaranteed to be
     // saying the accent the learner is actually being scored against. The
     // shared helper also handles falling back to speechSynthesis.
-    if (sentenceMode()) {
+    if (clipReference()) {
       playReferenceLeg(currentWord)
         .catch(function () { /* both routes gone; the note below covers it */ });
       return;
@@ -468,7 +487,6 @@
         coachVoices = voices;
         coachStyleId = Coach.pickVoice(voices, SettingsManager.get('voiceGender'));
         if (!coachStyleId) return;
-        els.settingVoiceRow.hidden = voices.length === 0;
         els.settingCoachRow.hidden = false;
         els.settingCoach.checked = SettingsManager.get('coachEnabled') === true;
         // Both depend on the VOICEVOX reference, so they appear with it.
@@ -501,11 +519,11 @@
     refreshKaraokePreview();
   }
 
-  // Shows the sentence to say. Every word is practised inside a carrier
-  // frame, not on its own: the mora right after the word is what separates
-  // heiban from odaka, and what gives an accent whose drop lands on a
-  // devoiced mora somewhere to land. Saying the bare word would produce
-  // fewer morae than the reference and misalign everything after.
+  // Shows the sentence to say, in sentence mode (助詞つき練習 on, or the
+  // coach): the mora right after the word is what separates heiban from
+  // odaka, and what gives an accent whose drop lands on a devoiced mora
+  // somewhere to land. There, saying the bare word would produce fewer morae
+  // than the reference and misalign everything after.
   function updateSentenceHint() {
     if (!els.coachSentenceHint) return;
     var show = !!(currentWord && sentenceMode());
@@ -514,9 +532,30 @@
       els.coachSentenceHint.textContent = '';
       return;
     }
-    els.coachSentenceHint.textContent =
-      '「' + Coach.carrierText(currentWord) + '」と文で言ってください'
-      + ' / say the whole sentence';
+    // Two separate boxes rather than one "ja / en" string: run together, a
+    // narrow column broke the English mid-phrase under the Japanese. The
+    // English always shows, on its own smaller line under the Japanese
+    // (style.css), so it never wraps through it and is never dropped.
+    var hint = els.coachSentenceHint;
+    hint.textContent = '';
+    var ja = document.createElement('span');
+    ja.className = 'hint-ja';
+    ja.lang = 'ja';
+    // Two phrases, each kept whole when it fits: a narrow column used to
+    // break the Japanese mid-word (「…」と文で言ってく / ださい). A phrase wider
+    // than the column still wraps inside itself rather than overflowing.
+    ['「' + Coach.carrierText(currentWord) + '」', 'と文で言ってください'].forEach(function (text) {
+      var phrase = document.createElement('span');
+      phrase.className = 'hint-phrase';
+      phrase.textContent = text;
+      ja.appendChild(phrase);
+    });
+    var en = document.createElement('span');
+    en.className = 'hint-en';
+    en.lang = 'en';
+    en.textContent = 'say the whole sentence';
+    hint.appendChild(ja);
+    hint.appendChild(en);
   }
 
   function clearCoachFeedback() {
@@ -646,7 +685,75 @@
     // change (via defaultPlaybackRate) and slow it down a second time.
     audio.defaultPlaybackRate = 1;
     audio.playbackRate = 1;
-    return audio.play();
+    return playClip(audio, null);
+  }
+
+  // Plays the shared reference <audio> from the start and resolves when it
+  // is over: at its end, at `stopAt` (a promise of media seconds, or null to
+  // play it all), or when something else stops it (a new word, Record).
+  // Rejects only if it cannot start. Resolving at the END, not when playback
+  // starts, is what lets Compare wait for the model before playing the take.
+  //
+  // `stopAt` is how the bare word plays from the sentence clip: the clip is
+  // さくらです, the learner hears さくら. Only one clip plays at a time, so a
+  // newer call retires an older one (finishCurrentClip).
+  var finishCurrentClip = null;
+  var CLIP_FADE_S = 0.025;
+
+  function playClip(audio, stopAt) {
+    // A newer clip retires the older one: its caller (a Compare chain) moves
+    // on, and its stop watch can never cut the new clip short.
+    if (finishCurrentClip) finishCurrentClip();
+    audio.volume = 1;
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var started = false;
+      var timer = null;
+      var stopS = null;
+      function cleanup() {
+        done = true;
+        if (timer) clearInterval(timer);
+        audio.removeEventListener('ended', finish);
+        audio.removeEventListener('pause', onPause);
+        if (finishCurrentClip === finish) finishCurrentClip = null;
+      }
+      function finish() {
+        if (done) return;
+        cleanup();
+        resolve();
+      }
+      // Only a pause after this clip started counts: setting a new src can
+      // queue one for the clip it replaced.
+      function onPause() { if (started) finish(); }
+      finishCurrentClip = finish;
+      audio.addEventListener('ended', finish);
+      audio.addEventListener('pause', onPause);
+      if (stopAt) {
+        stopAt.then(function (s) { stopS = s; }, function () { /* play it all */ });
+        timer = setInterval(function () {
+          if (!started || stopS == null) return;
+          var left = stopS - audio.currentTime;
+          if (left <= 0) {
+            audio.pause();
+            audio.volume = 1;
+            finish();
+          } else if (left < CLIP_FADE_S) {
+            // A short fade instead of a click where the cut lands.
+            audio.volume = Math.max(0, left / CLIP_FADE_S);
+          }
+        }, 10);
+      }
+      var playing = audio.play();
+      if (playing && typeof playing.then === 'function') {
+        playing.then(function () { started = true; }, function (err) {
+          if (done) return;
+          cleanup();
+          reject(err);
+        });
+      } else {
+        started = true;
+      }
+    });
   }
 
   // Off 1.0x with a coach server reachable, VOICEVOX renders the speed itself
@@ -682,10 +789,22 @@
     audio.preservesPitch = true;
     audio.mozPreservesPitch = true;
     audio.webkitPreservesPitch = true;
-    return audio.play();
+    // The bare word: stop where it ends in the 1.0x clip (media time, which
+    // playbackRate does not change). The detail is usually cached already,
+    // from the preview.
+    var stopAt = wordOnlyRefs()
+      ? StaticRefs.detail(word, voiceGender(), learnerGender(), 1).then(function (reference) {
+        var cut = StaticRefs.wordOnly(reference, moraCountFor(word));
+        return cut ? cut.audio_end_s : null;
+      })
+      : null;
+    return playClip(audio, stopAt);
   }
 
   function cancelCoachReference() {
+    // Settles the clip's promise as finished, even when it was stopped
+    // before it started: a deliberate stop is not a failure to fall back from.
+    if (finishCurrentClip) finishCurrentClip();
     if (!coachReferenceAudio) return;
     try {
       coachReferenceAudio.pause();
@@ -902,6 +1021,9 @@
   // single word (the longest entries are 5-6 moras, well under a second of
   // speech) plus voice-list loading.
   var REFERENCE_TIMEOUT_MS = 3000;
+  // The VOICEVOX clip resolves when it ends (playClip), and a whole sentence
+  // at 0.5x runs past 3 s, so it gets longer before Compare gives up on it.
+  var CLIP_TIMEOUT_MS = 10000;
 
   // Resolves with `promise`'s result, or with null once `ms` has elapsed --
   // never rejects, so a caller can use it as a "best-effort, bounded" step.
@@ -952,9 +1074,10 @@
     //
     // `playPermanentlyUnavailable` only describes the browser voice, so it
     // must not skip the coach reference, which is a different source entirely.
-    var referenceLeg = (playPermanentlyUnavailable && !sentenceMode())
+    var referenceLeg = (playPermanentlyUnavailable && !clipReference())
       ? Promise.resolve(null)
-      : withTimeout(playReferenceLeg(word), REFERENCE_TIMEOUT_MS);
+      : withTimeout(playReferenceLeg(word),
+        (staticRefsActive() || coachActive()) ? CLIP_TIMEOUT_MS : REFERENCE_TIMEOUT_MS);
 
     referenceLeg
       .then(function () {
@@ -1067,9 +1190,13 @@
   // (it carries the pitch plans of every voice of the learner's gender,
   // which the pitch-accent mode judges each step against), else the live coach's.
   function karaokeDetail(word, speed) {
-    return staticRefsReady
-      ? StaticRefs.detail(word, voiceGender(), learnerGender(), speed)
-      : Coach.referenceDetail(word, coachStyleId, speed);
+    if (!staticRefsReady) return Coach.referenceDetail(word, coachStyleId, speed);
+    var wordOnly = wordOnlyRefs();
+    return StaticRefs.detail(word, voiceGender(), learnerGender(), speed)
+      .then(function (reference) {
+        if (!wordOnly) return reference;
+        return StaticRefs.wordOnly(reference, moraCountFor(word)) || reference;
+      });
   }
 
   // The pitch-accent graph of the current word -- its syllables and the
@@ -1279,14 +1406,14 @@
     // own hops (not the live ones) are what the final picture shows.
     var summary = session.scorer.summary();
     session.view.finish(summary, summary.frames || session.scorer.frames);
-    // Restores the controls. In coach mode it returns before any local
-    // scoring, which is right: the coach scores the take.
-    handleTrace(trace);
+    // Restores the controls. It returns before any local scoring: the panel
+    // has judged the take, and in coach mode the coach scores it.
+    handleTrace(trace, true);
   }
 
   // ---- Recording / scoring ----
 
-  function handleTrace(trace) {
+  function handleTrace(trace, fromKaraoke) {
     isRecording = false;
     recordingActive = false;
     els.recIndicator.hidden = true;
@@ -1333,9 +1460,9 @@
     // that look plausible and are simply wrong. The server segments against
     // the reference's real boundaries, so it is authoritative here; a coach
     // failure reports itself rather than falling back to this.
-    // A pitch-accent take with the static references has already been judged in
-    // the pitch-accent panel; there is no server to hand it to.
-    if (sentenceMode()) return;
+    // A pitch-accent take, sentence or bare word, has already been judged in
+    // the pitch-accent panel.
+    if (sentenceMode() || fromKaraoke) return;
 
     var moraCount = moraCountFor(word);
     // In particle mode the learner said the word PLUS が, so the recording
@@ -1421,7 +1548,9 @@
       });
     }
 
-    if (SettingsManager.get('showContour')) {
+    // The raw pitch curve is shown whenever pitch-accent mode is off; that
+    // mode draws its own live pitch lane instead.
+    if (!karaokeActive()) {
       els.contourRow.hidden = false;
       // includeTrailing: true in particle mode -- the recorded span covers
       // moraCount + 1 real morae (word + が), not just the word, so the
@@ -1643,39 +1772,9 @@
     els.installHint.hidden = false;
   }
 
-  // Reflects the stored level on the segmented control. Also used at setup
-  // time, so the markup's hardcoded `.active` (on "All", the default) is
-  // corrected to whatever the learner actually chose last session.
-  function syncLevelButtons() {
-    var level = SettingsManager.get('level');
-    els.settingLevelButtons.forEach(function (btn) {
-      var active = btn.dataset.value === level;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-checked', active ? 'true' : 'false');
-    });
-  }
-
-  // Queried lazily rather than cached in `els`, because the voice row is
-  // hidden until the coach probe succeeds and this keeps the two in step
-  // without a second initialisation path.
-  function voiceButtons() {
-    if (!els.settingVoice) return [];
-    return Array.prototype.slice.call(els.settingVoice.querySelectorAll('.segmented-btn'));
-  }
-
-  function syncVoiceButtons() {
-    var gender = SettingsManager.get('voiceGender');
-    voiceButtons().forEach(function (btn) {
-      var active = btn.dataset.value === gender;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-checked', active ? 'true' : 'false');
-    });
-  }
-
   function setVoiceGender(value) {
     SettingsManager.set('voiceGender', value);
     if (coachVoices.length) coachStyleId = Coach.pickVoice(coachVoices, value);
-    syncVoiceButtons();
     syncQuickButtons();
     refreshKaraokePreview();
   }
@@ -1683,7 +1782,7 @@
   // ---- Side panel: quick voice choices and devoicing shortcuts ----
 
   function syncQuickButtons() {
-    var values = { learnerGender: learnerGender(), voiceGender: voiceGender() };
+    var values = { voiceGender: voiceGender() };
     Array.prototype.forEach.call(els.quickVoiceButtons, function (btn) {
       var active = values[btn.dataset.quick] === btn.dataset.value;
       btn.classList.toggle('active', active);
@@ -1691,22 +1790,31 @@
     });
   }
 
-  function syncDevoicingButtons() {
-    Array.prototype.forEach.call(els.devoicingButtons, function (btn) {
-      var value = btn.dataset.focus;
-      var active = value === 'all' ? !devoicingFocus : devoicingFocus === value;
+  function syncPracticeButtons() {
+    var dev = devoicingAvailable();
+    var bucket = moraSetting();
+    if (els.devoicingToggle) {
+      els.devoicingToggle.checked = devoicingOn;
+      // Off, and turning it on would leave no word: nothing to switch to.
+      els.devoicingToggle.disabled = !devoicingOn && words.length > 0
+        && poolSize(true, bucket, accentFocus) === 0;
+    }
+    Array.prototype.forEach.call(els.moraButtons, function (btn) {
+      var value = btn.dataset.mora;
+      var active = value === bucket;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      // Counted within the accent type chosen on the left.
-      var n = value === 'all' ? 0 : poolSize(value, accentFocus);
+      // Counted within the devoicing switch and the accent type.
+      var n = poolSize(dev, value, accentFocus);
       var count = btn.querySelector('.shortcut-count');
-      if (count && value !== 'all') count.textContent = String(n);
-      btn.disabled = value !== 'all' && n === 0 && !active;
+      if (count && words.length) count.textContent = String(n);
+      btn.disabled = words.length > 0 && n === 0 && !active;
     });
-    if (els.devoicingStatus) {
-      els.devoicingStatus.textContent = devoicingFocus
-        ? '無声化のある' + devoicingFocus + '拍の語 / devoicing words, ' + devoicingFocus + ' morae'
-        : 'すべての語 / all words, by your practice level';
+    if (els.practiceStatus) {
+      var parts = [];
+      if (dev) parts.push('無声化');
+      parts.push(bucket === 'all' ? '全部 / all lengths' : bucket + '拍 / morae');
+      els.practiceStatus.textContent = parts.join(' × ');
     }
     syncAccentButtons();
   }
@@ -1721,8 +1829,8 @@
       var active = pattern === accentFocus;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      // Counted within the devoicing drill (and level) chosen on the right.
-      var n = poolSize(devoicingFocus, pattern);
+      // Counted within the devoicing switch and word length on the right.
+      var n = poolSize(devoicingAvailable(), moraSetting(), pattern);
       var count = btn.querySelector('.shortcut-count');
       if (count) count.textContent = String(n);
       btn.disabled = n === 0 && !active;
@@ -1730,8 +1838,9 @@
     if (els.filterStatus) {
       var parts = [];
       if (accentFocus) parts.push(ACCENT_NAMES[accentFocus]);
-      if (devoicingFocus) parts.push('無声化 ' + devoicingFocus + '拍');
-      var total = poolSize(devoicingFocus, accentFocus);
+      if (devoicingAvailable()) parts.push('無声化');
+      if (moraSetting() !== 'all') parts.push(moraSetting() + '拍');
+      var total = poolSize(devoicingAvailable(), moraSetting(), accentFocus);
       els.filterStatus.textContent = (parts.length ? parts.join(' × ') : 'すべて / any') + ': ' + total + '語 / words';
     }
   }
@@ -1743,54 +1852,79 @@
         if (recordingActive) return;
         var value = btn.dataset.accent;
         accentFocus = (value === 'all' || accentFocus === value) ? null : value;
-        syncDevoicingButtons();
+        syncPracticeButtons();
         if (words.length) nextWord();
       });
     });
+
+    // 助詞つき練習 applies to the word on screen at once: the prompt, target
+    // diagram, reference and pitch-accent graph all change with it, so a
+    // take already on screen (made the other way) is dropped with them.
+    if (els.settingParticleMode) {
+      els.settingParticleMode.checked = SettingsManager.get('particleMode') === true;
+      els.settingParticleMode.addEventListener('change', function () {
+        if (recordingActive) {
+          els.settingParticleMode.checked = particleModeForWord;
+          return;
+        }
+        SettingsManager.set('particleMode', els.settingParticleMode.checked);
+        particleModeForWord = els.settingParticleMode.checked;
+        if (!currentWord) return;
+        cancelAnyReference();
+        resetAttemptUI();
+        renderReading(currentWord);
+        renderTargetDiagram();
+        updateSentenceHint();
+        showKaraokePreview();
+      });
+    }
   }
 
   function setupSidePanel() {
     if (!els.sidePanel) return;
     Array.prototype.forEach.call(els.quickVoiceButtons, function (btn) {
       btn.addEventListener('click', function () {
-        if (btn.dataset.quick === 'voiceGender') {
-          setVoiceGender(btn.dataset.value);
-        } else {
-          SettingsManager.set('learnerGender', btn.dataset.value);
-          syncQuickButtons();
-          refreshKaraokePreview();
-        }
+        setVoiceGender(btn.dataset.value);
         // Takes effect from the next Play / Record.
       });
     });
-    Array.prototype.forEach.call(els.devoicingButtons, function (btn) {
+    if (els.devoicingToggle) {
+      els.devoicingToggle.addEventListener('change', function () {
+        if (recordingActive) {
+          els.devoicingToggle.checked = devoicingOn;
+          return;
+        }
+        devoicingOn = els.devoicingToggle.checked;
+        syncPracticeButtons();
+        if (words.length) nextWord();
+      });
+    }
+    Array.prototype.forEach.call(els.moraButtons, function (btn) {
       btn.addEventListener('click', function () {
         if (recordingActive) return;
-        var value = btn.dataset.focus;
-        devoicingFocus = (value === 'all' || devoicingFocus === value) ? null : value;
-        syncDevoicingButtons();
+        SettingsManager.set('moraCount', btn.dataset.mora);
+        syncPracticeButtons();
         if (words.length) nextWord();
       });
     });
     syncQuickButtons();
-    syncDevoicingButtons();
+    syncPracticeButtons();
   }
 
   // Loads the pre-generated references. The quick voice choices are useful
-  // either way (a live coach reads them too); the devoicing shortcuts need
-  // the manifest, so they appear only once it has loaded.
+  // either way (a live coach reads them too); the devoicing switch needs
+  // the manifest, so it appears only once it has loaded.
   function setupStaticRefs() {
     if (typeof StaticRefs === 'undefined') return Promise.resolve(false);
     return StaticRefs.load().then(function (ok) {
       staticRefsReady = ok;
       if (els.sidePanel) els.sidePanel.classList.toggle('no-refs', !ok);
       if (!ok) return false;
-      els.settingVoiceRow.hidden = false;
       els.settingKaraokeRow.hidden = false;
       els.settingKaraoke.checked = SettingsManager.get('karaoke') !== false;
       els.settingRateRow.hidden = false;
       syncRateButtons();
-      syncDevoicingButtons();
+      syncPracticeButtons();
       if (currentWord) {
         renderReading(currentWord);
         renderTargetDiagram();
@@ -1830,32 +1964,6 @@
       SettingsManager.set('autoPlayReference', els.settingAutoPlay.checked);
     });
 
-    els.settingShowContour.checked = SettingsManager.get('showContour');
-    els.settingShowContour.addEventListener('change', function () {
-      SettingsManager.set('showContour', els.settingShowContour.checked);
-      // Take effect immediately on the attempt already on screen, not just
-      // the next recording -- turning it off should hide it right away,
-      // and turning it on should reveal it if a trace has already been
-      // scored (contourGraph.innerHTML is only ever populated when a
-      // completed attempt exists, so an empty one here is never mistaken
-      // for "should be showing").
-      if (!els.settingShowContour.checked) {
-        els.contourRow.hidden = true;
-      } else if (els.contourGraph.innerHTML) {
-        els.contourRow.hidden = false;
-      }
-    });
-
-    els.settingParticleMode.checked = SettingsManager.get('particleMode');
-    els.settingParticleMode.addEventListener('change', function () {
-      SettingsManager.set('particleMode', els.settingParticleMode.checked);
-      // Deliberately does NOT update the word already on screen -- takes
-      // effect from the next word, same as level/autoPlayReference above
-      // (see particleModeForWord's own comment for why keeping the "＋ が"
-      // suffix and what gets scored in sync matters more here than for most
-      // other settings).
-    });
-
     // The coach toggle is only ever visible when a backend answered the
     // probe (see setupCoach), so no availability check is needed here.
     els.settingCoach.addEventListener('change', function () {
@@ -1863,20 +1971,15 @@
       applyCoachVisibility();
     });
 
-    syncVoiceButtons();
-    voiceButtons().forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        setVoiceGender(btn.dataset.value);
-        // Changing voice invalidates nothing already scored -- the reference
-        // is regenerated on the next Play, and the accent it encodes is the
-        // same either way, since the server imposes it from words.json
-        // rather than taking whatever the voice would have guessed.
-      });
-    });
-
     if (els.settingKaraoke) {
       els.settingKaraoke.addEventListener('change', function () {
         SettingsManager.set('karaoke', els.settingKaraoke.checked);
+        // The pitch curve belongs to the mode without the live pitch lane.
+        if (karaokeActive()) {
+          els.contourRow.hidden = true;
+        } else if (els.contourGraph.innerHTML) {
+          els.contourRow.hidden = false;
+        }
         updateSentenceHint();
         renderTargetDiagram();
         refreshKaraokePreview();
@@ -1892,20 +1995,6 @@
         refreshKaraokePreview();
         // Takes effect from the next Play / Record. A take already on screen
         // keeps the verdict it was scored with, at the speed it was made at.
-      });
-    });
-
-    syncLevelButtons();
-    els.settingLevelButtons.forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        SettingsManager.set('level', btn.dataset.value);
-        syncLevelButtons();
-        // The level caps the pool the accent counts are taken from.
-        syncAccentButtons();
-        // Deliberately does NOT re-pick the current word -- the new level
-        // applies from the next "Next word" on, matching how the auto-play
-        // and pitch-curve settings above also only affect what happens
-        // next rather than rewriting what's already on screen.
       });
     });
 
@@ -1995,7 +2084,7 @@
           return;
         }
         nextWord();
-        syncDevoicingButtons();
+        syncPracticeButtons();
         els.recordBtn.disabled = false;
       })
       .catch(function () {
