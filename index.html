@@ -180,28 +180,23 @@
         <p class="lead">Code, a live audio-LLM demo, and the language-learning side it feeds into.</p>
 
         <div class="bento">
-
           <article class="card wide" data-reveal>
-            <span class="meta">Python</span>
-            <h3>
-              <a href="https://github.com/Rudy-Ong/ASR_JA_Vowel_Devoicing">ASR_JA_Vowel_Devoicing</a>
-            </h3>
+            <span class="meta">Web app, runs in the browser</span>
+            <h3><a href="/onchou/">onchou ・ 音調</a></h3>
             <p>
-              Conformer encoder / Transformer decoder seq2seq, trained on JSUT basic5000 with
-              <code>phone_level3</code> transcripts. Training, inference, evaluation and a Gradio demo.
+              A Japanese pitch-accent and devoicing trainer. You read a word inside a short sentence
+              while your pitch is drawn against a natural voice, karaoke-style, turning green or red
+              syllable by syllable. Pitch tracking and scoring run on your device, so the recording
+              never leaves it.
             </p>
             <p>
-              Best configuration reaches <strong>2.65% PER</strong> with
-              <strong>92.6% devoicing F1</strong> on the held-out split. The interesting part is the
-              trade-off: weighting the devoicing loss more heavily pushes recall to 95.0% and
-              detection accuracy to 96.2%, but costs precision and overall phone error rate.
-              <a href="https://github.com/Rudy-Ong/ASR_JA_Vowel_Devoicing/blob/main/results.md"
-                >Full results →</a
-              >
+              1,924 practice sentences rendered with VOICEVOX Nemo in nine voices, speech rate from
+              0.25&times; to 1.25&times;, and filters by accent type.
+              <a href="#onchou">Try it above &rarr;</a>
             </p>
             <div class="pill-row">
-              <span class="pill">PyTorch</span><span class="pill">Conformer</span>
-              <span class="pill">JSUT</span><span class="pill">Phone-level ASR</span>
+              <span class="pill">Prosody</span><span class="pill">Pitch accent</span>
+              <span class="pill">aubio</span><span class="pill">JavaScript</span>
             </div>
           </article>
           <article class="card wide" data-reveal>
@@ -227,6 +222,30 @@
             <div class="pill-row">
               <span class="pill">Audio-LM</span><span class="pill">LoRA</span>
               <span class="pill">ZeroGPU</span><span class="pill">CSJ</span>
+            </div>
+          </article>
+
+          <article class="card wide" data-reveal>
+            <span class="meta">Python</span>
+            <h3>
+              <a href="https://github.com/Rudy-Ong/ASR_JA_Vowel_Devoicing">ASR_JA_Vowel_Devoicing</a>
+            </h3>
+            <p>
+              Conformer encoder / Transformer decoder seq2seq, trained on JSUT basic5000 with
+              <code>phone_level3</code> transcripts. Training, inference, evaluation and a Gradio demo.
+            </p>
+            <p>
+              Best configuration reaches <strong>2.65% PER</strong> with
+              <strong>92.6% devoicing F1</strong> on the held-out split. The interesting part is the
+              trade-off: weighting the devoicing loss more heavily pushes recall to 95.0% and
+              detection accuracy to 96.2%, but costs precision and overall phone error rate.
+              <a href="https://github.com/Rudy-Ong/ASR_JA_Vowel_Devoicing/blob/main/results.md"
+                >Full results →</a
+              >
+            </p>
+            <div class="pill-row">
+              <span class="pill">PyTorch</span><span class="pill">Conformer</span>
+              <span class="pill">JSUT</span><span class="pill">Phone-level ASR</span>
             </div>
           </article>
 
