@@ -45,6 +45,13 @@ export class Shiritori {
     this.play('bot', START_WORD);
   }
 
+  /** Words the player chained that kept the game going (a losing ん word doesn't count). */
+  get score(): number {
+    const yours = this.moves.filter((m) => m.by === 'you').length;
+    const last = this.moves[this.moves.length - 1];
+    return last?.by === 'you' && last.reading && handOn(last.reading) === 'ん' ? yours - 1 : yours;
+  }
+
   get needed(): string {
     return handOn(this.moves[this.moves.length - 1]!.reading);
   }
@@ -55,6 +62,11 @@ export class Shiritori {
     this.moves.push(move);
     this.used.add(reading);
     return move;
+  }
+
+  /** Has this reading been played in this game? */
+  played(reading: string): boolean {
+    return this.used.has(reading);
   }
 
   /** Is this reading one the bot knows? Unknown words are still accepted. */

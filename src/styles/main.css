@@ -239,3 +239,18 @@ footer .foot-row { display: flex; flex-wrap: wrap; gap: 14px; justify-content: s
 .sh-msg { margin: 0; min-height: 1.5em; font-size: 0.88rem; color: var(--text-muted); }
 .sh-msg[data-tone='good'] { color: var(--green); }
 .sh-msg[data-tone='bad'] { color: var(--danger); }
+.sh-top { display: flex; justify-content: flex-end; }
+.sh-score { font-size: 0.85rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.sh-play { display: flex; flex-direction: column; gap: 10px; }
+.sh-end {
+  padding: 18px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.sh-end-title { margin: 0; font-size: 1.2rem; }
+.sh-end-detail, .sh-end-ask { margin: 0; color: var(--text-muted); font-size: 0.9rem; }
+.sh-end-score { margin: 4px 0; font-size: 1.4rem; font-weight: 700; color: var(--accent); }
+.sh-voice { align-items: center; }
+.sh-heard { font-size: 0.95rem; color: var(--text-muted); }
+.sh-fallback { margin: 2px 0 0; font-size: 0.85rem; color: var(--text-muted); }
+.sh-mic[aria-pressed="true"] { animation: sh-pulse 1.2s ease-in-out infinite; }
+@keyframes sh-pulse { 50% { opacity: 0.65; } }

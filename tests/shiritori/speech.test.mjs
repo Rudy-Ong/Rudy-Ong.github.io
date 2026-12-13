@@ -1,0 +1,17 @@
+import { readFileSync } from 'node:fs';
+import { readingsFor, pickReading } from './.build/speech.mjs';
+const words = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+let fails = 0;
+const check = (name, ok, got) => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (ok ? '' : '  got ' + JSON.stringify(got))); if (!ok) fails++; };
+let r = readingsFor(['猫'], words); check('kanji 猫 -> ねこ via word list', r[0] === 'ねこ', r);
+r = readingsFor(['リス'], words); check('katakana リス -> りす', r[0] === 'りす', r);
+r = readingsFor(['りす。'], words); check('punctuation stripped', r[0] === 'りす', r);
+r = readingsFor(['明日'], words); check('明日 gives both readings', r.includes('あした') && r.includes('あす'), r);
+check('pick the reading that fits the needed kana', pickReading(r, 'あ', () => false) === 'あした');
+check('pick skips a used reading', pickReading(['あした', 'あす'], 'あ', (x) => x === 'あした') === 'あす');
+r = readingsFor(['顰蹙'], words); check('unknown kanji -> no reading', r.length === 0, r);
+check('no reading -> null', pickReading([], 'り', () => false) === null);
+r = readingsFor(['旅券', '旅行'], words); check('falls through to a later alternative', r.includes('りょこう'), r);
+check('alternative that fits is chosen', pickReading(r, 'り', () => false) === 'りょこう');
+r = readingsFor(['ringo'], words); check('latin text from the recogniser is not read as romaji', r.length === 0, r);
+console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0);

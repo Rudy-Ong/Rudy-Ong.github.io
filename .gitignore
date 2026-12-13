@@ -1,3 +1,4 @@
 node_modules/
 dist/
 .preview/
+tests/shiritori/.build/
