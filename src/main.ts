@@ -3,6 +3,7 @@ import './styles/main.css';
 
 import { createExplore } from './modes/explore';
 import { createPlay } from './modes/play';
+import { mountShiritori } from './shiritori/ui';
 
 interface Mode {
   id: string;
@@ -157,3 +158,6 @@ mountEmbed('hf-embed', 'embed-loading');
 mountEmbed('onchou-embed', 'onchou-loading');
 fitFrame('onchou-embed');
 mountYear();
+
+const shiritoriRoot = document.querySelector<HTMLElement>('#shiritori-game');
+if (shiritoriRoot) mountShiritori(shiritoriRoot);

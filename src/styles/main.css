@@ -215,3 +215,27 @@ footer .foot-row { display: flex; flex-wrap: wrap; gap: 14px; justify-content: s
   }
   .card { opacity: 1; transform: none; }
 }
+
+/* ---------- Shiritori (inside the flashcard card) ---------- */
+.shiritori { margin: 12px 0 14px; display: flex; flex-direction: column; gap: 10px; }
+.sh-chain {
+  list-style: none; margin: 0; padding: 10px 12px; max-height: 220px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 6px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.sh-move { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 0.95rem; }
+.sh-you { justify-content: flex-end; }
+.sh-who { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+.sh-reading { font-size: 1.15rem; font-weight: 600; }
+.sh-written, .sh-meaning { font-size: 0.85rem; color: var(--text-muted); }
+.sh-need { font-size: 0.9rem; color: var(--text-muted); }
+.sh-kana { font-size: 1.3rem; font-weight: 700; color: var(--accent); margin-left: 4px; }
+.sh-form { display: flex; flex-direction: column; gap: 8px; }
+.sh-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.sh-input {
+  flex: 1 1 180px; min-width: 0; padding: 8px 12px; font: inherit; font-size: 1rem;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text);
+}
+.sh-msg { margin: 0; min-height: 1.5em; font-size: 0.88rem; color: var(--text-muted); }
+.sh-msg[data-tone='good'] { color: var(--green); }
+.sh-msg[data-tone='bad'] { color: var(--danger); }
