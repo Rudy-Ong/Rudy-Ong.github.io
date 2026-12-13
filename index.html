@@ -226,12 +226,12 @@
           </article>
 
           <article class="card wide" data-reveal>
-            <span class="meta">Game, runs in the browser</span>
+            <span class="meta">Japanese, game in the browser</span>
             <h3><a href="#lab">Read the mouth ・ 口の形</a></h3>
             <p>
-              A game about how the lips move for each hiragana. First watch a mouth, built from six
-              articulatory parameters, shape any mora. Then the sound is taken away: a word is
-              articulated silently and you guess which one it was.
+              A Japanese lip-reading game. Watch how the lips move for each hiragana, then guess
+              it without the sound: a word is articulated silently by a mouth built from six
+              articulatory parameters, and you pick which one it was.
             </p>
             <p>
               The four options in each round share the same vowels, so only the consonant shapes
@@ -244,21 +244,21 @@
             </div>
           </article>
           <article class="card wide" data-reveal>
-            <span class="meta">Python, audio-visual speech recognition</span>
+            <span class="meta">English, audio-visual speech recognition</span>
             <h3>
-              <a href="https://github.com/Rudy-Ong/usr2_avsr_lip_reading">usr2_avsr_lip_reading</a>
+              <a href="https://github.com/Rudy-Ong/usr2_avsr_lip_reading">USR2 lip reading (English)</a>
             </h3>
             <p>
-              English audio-visual speech recognition with
-              <a href="https://github.com/ahaliassos/usr2">USR 2.0</a>: one jointly trained model
-              decoded three ways, from audio alone, from silent video of the lips, and from both.
-              I added a noise-robustness test that mixes babble noise into the LRS2 test set
-              (1,241 utterances) from clean down to &minus;10&nbsp;dB.
+              An audio-visual speech recognition model that cuts word error from 44.75% to
+              12.45% in heavy babble noise (0&nbsp;dB) by also watching the lips. It builds on
+              <a href="https://github.com/ahaliassos/usr2">USR 2.0</a>, one model decoded from
+              audio alone, silent lip video, or both; I added the noise test on the LRS2 test set
+              (1,241 utterances), from clean down to &minus;10&nbsp;dB.
             </p>
             <p>
               With clean audio, audio plus video reaches <strong>1.40% WER</strong> against 1.86%
-              for audio alone. At 0&nbsp;dB the gap opens up: <strong>12.45%</strong> against
-              44.75%, while lip video alone holds at 15.48% at every noise level.
+              for audio alone, and lip video alone holds at <strong>15.48%</strong> at every noise
+              level.
               <a href="https://github.com/Rudy-Ong/usr2_avsr_lip_reading/blob/main/reports.md"
                 >Full results &rarr;</a
               >
