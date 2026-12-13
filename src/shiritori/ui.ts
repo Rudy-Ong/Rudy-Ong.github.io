@@ -6,8 +6,30 @@
 
 import { Shiritori, type Entry, type Move } from './game';
 import { listenOnce, pickReading, readingsFor, speechSupported, type Listening } from './speech';
+import { createWhisper, whisperUsable, type SpeechModel } from './whisper';
+import { recordWord, type Recording } from './record';
 
-export function mountShiritori(root: HTMLElement): void {
+/** Speech engines, swappable for tests. */
+export interface SpeechDeps {
+  /** In-browser Whisper, or null where it can't run. Tried first. */
+  whisper: SpeechModel | null;
+  record: () => Promise<Recording>;
+  /** The browser's own speech service (fallback). */
+  browserOk: boolean;
+  listen: typeof listenOnce;
+  /** A transcription slower than this moves later words to the fallback. */
+  slowMs: number;
+}
+
+const defaultDeps = (): SpeechDeps => ({
+  whisper: whisperUsable() ? createWhisper() : null,
+  record: () => recordWord(),
+  browserOk: speechSupported(),
+  listen: listenOnce,
+  slowMs: 10000,
+});
+
+export function mountShiritori(root: HTMLElement, deps: SpeechDeps = defaultDeps()): void {
   root.innerHTML = `
     <div class="sh-idle">
       <button class="btn btn-primary sh-start" type="button">Start shiritori</button>
@@ -21,6 +43,7 @@ export function mountShiritori(root: HTMLElement): void {
           <button class="btn btn-primary sh-mic" type="button" aria-pressed="false">🎤 Say your word</button>
           <span class="sh-heard" aria-live="polite"></span>
         </div>
+        <p class="sh-engine"></p>
         <p class="sh-fallback">Or type it:</p>
         <div class="sh-row">
           <input class="sh-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
@@ -55,12 +78,19 @@ export function mountShiritori(root: HTMLElement): void {
   const heard = q('.sh-heard');
   const voice = q('.sh-voice');
   const fallback = q('.sh-fallback');
-  const canSpeak = speechSupported();
-  voice.hidden = !canSpeak;
-  fallback.textContent = canSpeak
-    ? 'Or type it:'
-    : 'Speaking needs Chrome, Edge or Safari. Type your word instead:';
+  const engineNote = q('.sh-engine');
+  let engine: 'whisper' | 'browser' | 'none' = deps.whisper ? 'whisper' : deps.browserOk ? 'browser' : 'none';
+  const showEngine = (): void => {
+    voice.hidden = engineNote.hidden = engine === 'none';
+    engineNote.textContent = engine === 'whisper'
+      ? 'Speech runs on your device with a small Whisper model. Your voice never leaves the page; the first tap downloads the model.'
+      : 'Speech uses your browser\'s speech service, which may send your voice to Google, Microsoft or Apple.';
+    fallback.textContent = engine === 'none' ? 'Speaking isn\'t available in this browser. Type your word:' : 'Or type it:';
+  };
+  showEngine();
   let listening: Listening | null = null;
+  let recording: Recording | null = null;
+  let busy = false;
 
   let words: Entry[] | null = null;
   let game: Shiritori | null = null;
@@ -91,6 +121,10 @@ export function mountShiritori(root: HTMLElement): void {
   const stopListening = (): void => {
     listening?.stop();
     listening = null;
+    recording?.stop();
+    recording = null;
+    busy = false;
+    mic.disabled = false;
     mic.textContent = '🎤 Say your word';
     mic.setAttribute('aria-pressed', 'false');
   };
@@ -160,18 +194,38 @@ export function mountShiritori(root: HTMLElement): void {
     playWord(input.value);
   });
 
-  mic.addEventListener('click', () => {
-    if (listening) {
-      stopListening();
+  /** Turn what was heard into a move. */
+  const useHeard = (phrases: string[]): void => {
+    if (!game || !words) return;
+    const g = game;
+    const reading = pickReading(readingsFor(phrases, words), g.needed, (r) => g.played(r));
+    const said = (phrases[0] ?? '').trim();
+    if (!reading) {
+      heard.textContent = said ? `Heard: ${said}` : '';
+      say(said ? `I couldn't read ${said} as a word I know. Try again, or type it.` : 'I didn\'t hear a word. Tap the mic and try again.', 'bad');
       return;
     }
-    if (!game || !words) return;
-    const dict = words;
-    mic.textContent = '■ Listening… tap to stop';
-    mic.setAttribute('aria-pressed', 'true');
+    heard.textContent = said && said !== reading ? `Heard: ${said} → ${reading}` : `Heard: ${reading}`;
+    playWord(reading);
+  };
+
+  const setMic = (on: boolean, label = '■ Listening… tap to stop'): void => {
+    mic.textContent = on ? label : '🎤 Say your word';
+    mic.setAttribute('aria-pressed', on ? 'true' : 'false');
+  };
+
+  /** Drop to the next engine down, and say why. */
+  const fallBack = (why: string): void => {
+    engine = deps.browserOk ? 'browser' : 'none';
+    showEngine();
+    say(engine === 'browser' ? `${why} I'll use the browser's speech service instead.` : `${why} Type your word instead.`, 'bad');
+  };
+
+  const browserTurn = (): void => {
+    setMic(true);
     heard.textContent = '';
     say('Say one Japanese word.');
-    listening = listenOnce((phrases, error) => {
+    listening = deps.listen((phrases, error) => {
       stopListening();
       if (!game) return;
       if (error) {
@@ -185,17 +239,86 @@ export function mountShiritori(root: HTMLElement): void {
         );
         return;
       }
-      const g = game;
-      const reading = pickReading(readingsFor(phrases, dict), g.needed, (r) => g.played(r));
-      const said = phrases[0] ?? '';
-      if (!reading) {
-        heard.textContent = `Heard: ${said}`;
-        say(`I couldn't read ${said} as kana. Try again, or type it.`, 'bad');
-        return;
-      }
-      heard.textContent = said && said !== reading ? `Heard: ${said} → ${reading}` : `Heard: ${reading}`;
-      playWord(reading);
+      useHeard(phrases);
     });
+  };
+
+  const whisperTurn = async (model: SpeechModel): Promise<void> => {
+    const thisGame = game;
+    busy = true;
+    heard.textContent = '';
+    try {
+      mic.disabled = true;
+      await model.load((f) => {
+        mic.textContent = `Loading speech model… ${Math.round(f * 100)}%`;
+      });
+    } catch {
+      stopListening();
+      fallBack('I couldn\'t load the speech model on this device.');
+      if (engine === 'browser') browserTurn();
+      return;
+    }
+    mic.disabled = false;
+    if (game !== thisGame) return stopListening();
+    try {
+      recording = await deps.record();
+    } catch {
+      stopListening();
+      say('The mic is blocked for this page. Allow it in the browser, or type your word.', 'bad');
+      return;
+    }
+    setMic(true);
+    say('Say one Japanese word.');
+    let audio: Float32Array;
+    try {
+      audio = await recording.done;
+    } catch {
+      stopListening();
+      say('I couldn\'t record that. Tap the mic and try again.', 'bad');
+      return;
+    }
+    recording = null;
+    if (game !== thisGame) return stopListening();
+    let peak = 0;
+    for (const v of audio) peak = Math.max(peak, Math.abs(v));
+    if (peak < 0.01) {
+      stopListening();
+      say('I didn\'t hear a word. Tap the mic and try again.', 'bad');
+      return;
+    }
+    setMic(true, 'Recognizing…');
+    mic.disabled = true;
+    const t0 = performance.now();
+    let text: string;
+    try {
+      text = await model.transcribe(audio);
+    } catch {
+      stopListening();
+      setMic(false);
+      fallBack('The speech model stopped working.');
+      return;
+    }
+    const slow = performance.now() - t0 > deps.slowMs;
+    stopListening();
+    setMic(false);
+    if (game !== thisGame) return;
+    useHeard([text]);
+    if (slow && deps.browserOk && game && !game.over) {
+      engine = 'browser';
+      showEngine();
+      say(`${msg.textContent ?? ''} The speech model is slow on this device, so from your next word I'll use the browser's speech service.`);
+    }
+  };
+
+  mic.addEventListener('click', () => {
+    if (listening || recording) {
+      if (recording) recording.stop();
+      else { stopListening(); setMic(false); }
+      return;
+    }
+    if (busy || !game || !words) return;
+    if (engine === 'whisper' && deps.whisper) void whisperTurn(deps.whisper);
+    else if (engine === 'browser') browserTurn();
   });
 
   q('.sh-start').addEventListener('click', () => void start());
