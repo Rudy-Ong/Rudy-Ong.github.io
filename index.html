@@ -244,6 +244,31 @@
             </div>
           </article>
           <article class="card wide" data-reveal>
+            <span class="meta">Python, audio-visual speech recognition</span>
+            <h3>
+              <a href="https://github.com/Rudy-Ong/usr2_avsr_lip_reading">usr2_avsr_lip_reading</a>
+            </h3>
+            <p>
+              English audio-visual speech recognition with
+              <a href="https://github.com/ahaliassos/usr2">USR 2.0</a>: one jointly trained model
+              decoded three ways, from audio alone, from silent video of the lips, and from both.
+              I added a noise-robustness test that mixes babble noise into the LRS2 test set
+              (1,241 utterances) from clean down to &minus;10&nbsp;dB.
+            </p>
+            <p>
+              With clean audio, audio plus video reaches <strong>1.40% WER</strong> against 1.86%
+              for audio alone. At 0&nbsp;dB the gap opens up: <strong>12.45%</strong> against
+              44.75%, while lip video alone holds at 15.48% at every noise level.
+              <a href="https://github.com/Rudy-Ong/usr2_avsr_lip_reading/blob/main/reports.md"
+                >Full results &rarr;</a
+              >
+            </p>
+            <div class="pill-row">
+              <span class="pill">AVSR</span><span class="pill">PyTorch</span>
+              <span class="pill">LRS2</span><span class="pill">Noise robustness</span>
+            </div>
+          </article>
+          <article class="card wide" data-reveal>
             <span class="meta">Python</span>
             <h3>
               <a href="https://github.com/Rudy-Ong/ASR_JA_Vowel_Devoicing">ASR_JA_Vowel_Devoicing</a>
